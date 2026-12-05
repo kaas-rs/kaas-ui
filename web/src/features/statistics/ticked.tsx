@@ -1,6 +1,6 @@
 // Backticks in server prose, rendered as code.
 //
-// The advice is written in `kaas-ui-core/src/sizing/`, where naming a setting
+// The advice is written in `kaas-ui-core/src/advisor/`, where naming a setting
 // means writing `` `segment.ms` `` — the same convention the rest of this
 // repo's prose uses. Splitting on the backtick here keeps that one spelling
 // working in both places instead of making the Rust choose between readable

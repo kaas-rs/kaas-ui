@@ -27,6 +27,7 @@ schema registry are REST and stay in kaas-ui.
 | 18 | `Admin::scoped(ApiKeySet)` and each operation's published key set | Phase 10a (Kafka half) | **released in kaas-lib 0.12.0**, pinned |
 | 19 | `Producer` over an existing cluster handle, scoped | Phase 10b | medium |
 | 20 | `abort_transaction` (KIP-664) and `remove_group_members` (KIP-345) | Phase 10d | low |
+| 21 | batch boundaries and the codec on a scanned record | the advisor, phase 4 | medium |
 
 ---
 
@@ -503,6 +504,29 @@ not open a second set of connections per broker.
 `kafka-transactions.sh abort` does for a hanging transaction, the one write the
 Phase 7 inspector most obviously wants — and `remove_group_members`
 (LeaveGroup, KIP-345), evicting a static member that will never return.
+
+## 21. Batch boundaries and the codec, on a scan
+
+**The advisor, phase 4 ([issue 5](https://github.com/kaas-rs/kaas-ui/issues/5)).**
+`kafka_read::Record` carries the batch's `leader_epoch`, `producer_id` and
+`transactional` flag, and nothing that says where a batch began, how many
+records it held, how large it was on the wire, or which codec compressed it.
+`RecordBatchDecoder` has all four in hand when it builds the records.
+
+The advisor's `recordOverhead` check can therefore only say how much of a
+topic's disk is not key or value — 64% on `kaas/kaas-canary-v1`, measured
+2026-12-04: 268 bytes occupied for 96 carried. It cannot say *why*, and the
+two causes have different fixes. One record per batch is a `linger.ms` and
+`batch.size` conversation with the producer; uncompressed batches are a
+`compression.type` one. With the batch's record count, its encoded size and
+its codec on the scan — per record, or as a `ScanEvent::Batch` beside the
+records — the check becomes "the median batch holds one record" and "nothing
+here is compressed", each with the saving attached.
+
+Batch framing is the produce protocol's, so this is the same on any broker,
+which is the property the advisor's checks are held to. It is also why it is
+asked for here and not inferred: dividing bytes on disk by a batch header's
+size would be this workspace reasoning about one implementation's log format.
 
 ---
 

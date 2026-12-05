@@ -390,8 +390,8 @@ pub fn router(state: AppState) -> Router {
 
 fn api_router() -> Router<AppState> {
     use routes::{
-        admin, analysis, capabilities, clusters, configs, connect, connect_write, groups, me,
-        messages, schemas, spec, topics,
+        admin, advice, analysis, capabilities, clusters, configs, connect, connect_write, groups,
+        me, messages, schemas, spec, topics,
     };
 
     Router::new()
@@ -468,6 +468,12 @@ fn api_router() -> Router<AppState> {
         .route(
             "/environments/{env}/clusters/{id}/topics/{topic}/analysis",
             get(analysis::analysis),
+        )
+        // The advisor. Needs no scan: a handful of bounded reads per
+        // partition, so it is an ordinary request and not a stream.
+        .route(
+            "/environments/{env}/clusters/{id}/topics/{topic}/advice",
+            get(advice::advice),
         )
         .route(
             "/environments/{env}/clusters/{id}/groups",

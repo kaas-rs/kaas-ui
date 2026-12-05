@@ -75,28 +75,12 @@ const fields = z.object({
    * a control someone toggles. `.catch` covers a hand-edited value and a
    * sub-page that has since been renamed, landing on the default instead of
    * an error boundary — the same rule `tab` follows below.
+   *
+   * `?profile=` used to sit beside it, naming one of the advisor's seven
+   * sizing profiles. The profiles are gone; a link that still carries one
+   * parses, because an unknown key is dropped rather than refused.
    */
   view: z.enum(ANALYSIS_VIEWS).catch(DEFAULT_ANALYSIS_VIEW),
-  /**
-   * Which sizing profile the statistics tab's advice is showing.
-   *
-   * In the URL for the same reason the seek is: a recommendation someone
-   * wants to paste into a review comment has to survive the paste. Absent
-   * means the profile the topic's own signals point at, which is the server's
-   * answer rather than a stored preference — so a link with no profile on it
-   * opens on whatever the topic looks like today.
-   */
-  profile: z
-    .enum([
-      "balanced",
-      "compactedChangelog",
-      "highThroughput",
-      "lowLatency",
-      "bursty",
-      "streamsInternal",
-      "retentionPrecision",
-    ])
-    .optional(),
 })
 
 type Fields = z.infer<typeof fields>

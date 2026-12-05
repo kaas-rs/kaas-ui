@@ -11,8 +11,8 @@ The workspace is six crates, a frontend and an xtask.
 
 ```sh
 cargo xtask ci      # green: fmt, clippy, unit tests, seven invariant checks, the chart, cargo audit
-cargo xtask live    # against kaas, strimzi and a dead cluster. Red on 2026-11-28,
-                    # 52 of 77 green. 19 red are Strimzi being switched off
+cargo xtask live    # against kaas, strimzi and a dead cluster. Red on 2026-12-05,
+                    # 55 of 80 green. 19 red are Strimzi being switched off
                     # (brokers and the Connect worker), and 6 are Apicurio,
                     # TLS- and Entra-only since 2026-10-31, which
                     # config.dev.yaml has not followed.

@@ -604,6 +604,73 @@ async fn assertions() -> Result<Acceptance, String> {
             );
         }
 
+        // The retention column. Asked for with the metrics, absent without
+        // them, and it must say what the topic's own configuration says —
+        // including the byte cap, which is the half a days-only column hides.
+        // Compared against the configs route rather than against a number, so
+        // it holds whatever each topic happens to be set to.
+        let plain = &topics["items"][0]["retention"];
+        let with_metrics = get(
+            &client,
+            &format!("/api/environments/{ENV}/clusters/{id}/topics?metrics=true"),
+        )
+        .await?;
+        let mut compared = 0usize;
+        let mut wrong = Vec::new();
+        for row in with_metrics["items"]
+            .as_array()
+            .into_iter()
+            .flatten()
+            .take(6)
+        {
+            let Some(name) = row["name"].as_str() else {
+                continue;
+            };
+            let configs = get(
+                &client,
+                &format!("/api/environments/{ENV}/clusters/{id}/topics/{name}/configs"),
+            )
+            .await?;
+            let limit = |key: &str| {
+                configs["items"][0]["entries"]
+                    .as_array()
+                    .into_iter()
+                    .flatten()
+                    .find(|entry| entry["name"] == key)
+                    .and_then(|entry| entry["value"].as_str())
+                    .and_then(|value| value.parse::<i64>().ok())
+                    .filter(|value| *value > 0)
+            };
+            compared += 1;
+            // The size limit as the size column counts it: per partition,
+            // times the partitions, times the replicas.
+            let scaled = limit("retention.bytes").map(|bytes| {
+                bytes
+                    .saturating_mul(row["partitionCount"].as_i64().unwrap_or(0))
+                    .saturating_mul(row["replicationFactor"].as_i64().unwrap_or(0))
+            });
+            if row["retention"]["ms"].as_i64() != limit("retention.ms")
+                || row["retention"]["bytes"].as_i64() != limit("retention.bytes")
+                || (row["retention"]["deletes"] == true
+                    && row["retention"]["replicatedBytes"].as_i64() != scaled)
+            {
+                wrong.push(format!(
+                    "{name}: listed {}, configured ms {:?} bytes {:?}",
+                    row["retention"],
+                    limit("retention.ms"),
+                    limit("retention.bytes")
+                ));
+            }
+        }
+        acceptance.check(
+            &format!("{id}: the topic list's retention is each topic's own configuration"),
+            if plain.is_null() && compared > 0 && wrong.is_empty() {
+                Ok(format!("{compared} topic(s), both limits"))
+            } else {
+                Err(format!("without metrics {plain}; {wrong:?}"))
+            },
+        );
+
         // The headline test: describing topics of which two do not exist is a
         // result, not a failure.
         let mut asked = names.clone();
@@ -997,155 +1064,194 @@ async fn assertions() -> Result<Acceptance, String> {
             },
         );
 
-        // --- the sizing advisor, which rides on this result ----------------
+        // --- the advisor ---------------------------------------------------
         //
-        // Shape, not content. Whether `kaas-canary-v1` looks bursty or
-        // compacted depends on how it was configured this week; that the
-        // advice is internally consistent with the fold it was derived from
-        // does not. The one live assertion this workspace has already lost
-        // was lost to a fixture that changed size.
-        let sizing = &result["sizing"];
-        // The fold holds one accumulator per partition it *saw a record on*,
-        // which on a topic a canary writes to unevenly is fewer than the
-        // topic has. The advice counts partitions from metadata instead —
-        // sizing a topic against the partitions that happened to be busy
-        // would recommend a count for a topic that does not exist.
-        let folded = result["partitionStats"].as_array().map_or(0, Vec::len);
-        let declared = get(
-            &client,
-            &format!("/api/environments/{ENV}/clusters/{id}/topics/kaas-canary-v1"),
-        )
-        .await?["items"][0]["partitions"]
+        // Consistency, not content. Which findings `kaas-canary-v1` earns
+        // depends on how it is configured this week — and applying the
+        // advisor's own advice changes it — so nothing here names a finding
+        // that must be present. What must hold whatever the fixture does: the
+        // advice arrives without a scan, it measures a flow, every check has
+        // exactly one fate, and each finding agrees with the measurement
+        // printed beside it. The one live assertion this workspace has
+        // already lost was lost to a fixture that changed.
+        let declared = get(&client, &base).await?["items"][0]["partitions"]
             .as_array()
             .map_or(0, Vec::len);
+        let answered = get(&client, &format!("{base}/advice")).await?;
+        let advice = &answered["items"][0];
+        let measured = &advice["measured"];
         acceptance.check(
-            &format!("{id}: the analysis carries sizing advice"),
+            &format!("{id}: the advisor answers without a scan"),
             match (
-                sizing["topic"].as_str(),
-                sizing["topology"]["partitions"].as_u64(),
-                sizing["measured"]["records"].as_u64(),
+                advice["topic"].as_str(),
+                measured["partitions"].as_u64(),
+                measured["withAnalysis"].as_bool(),
             ) {
-                (Some("kaas-canary-v1"), Some(partitions), Some(records))
-                    if usize::try_from(partitions).unwrap_or(0) == declared
-                        && folded <= declared
-                        && Some(records) == result["totalStats"]["totalMsgs"].as_u64() =>
+                // Partitions from metadata, not from wherever records happen
+                // to be: a canary writes unevenly, and advice about the busy
+                // partitions is advice about a topic that does not exist.
+                (Some("kaas-canary-v1"), Some(partitions), Some(false))
+                    if usize::try_from(partitions).unwrap_or(0) == declared =>
                 {
-                    Ok(format!(
-                        "{partitions} partitions ({folded} folded), {records} records"
-                    ))
+                    Ok(format!("{partitions} partitions"))
                 }
-                other => Err(format!(
-                    "{other:?} against {declared} declared / {folded} folded"
-                )),
+                other => Err(format!("{other:?} against {declared} declared")),
             },
         );
-
-        let profiles = sizing["profiles"].as_array().cloned().unwrap_or_default();
-        let matched: Vec<&str> = profiles
-            .iter()
-            .filter(|entry| entry["matched"] == true)
-            .filter_map(|entry| entry["profile"].as_str())
-            .collect();
+        // The canary writes all day on both clusters, so a flow is the one
+        // number here that is a property of the fixture's purpose rather
+        // than of its size.
         acceptance.check(
-            &format!("{id}: all seven profiles arrive in one response"),
-            if profiles.len() == 7
-                && matched.len() == 1
-                && Some(matched[0]) == sizing["suggested"].as_str()
-            {
-                Ok(format!("suggested {}", matched[0]))
-            } else {
-                Err(format!(
-                    "{} profiles, matched {matched:?}, suggested {}",
-                    profiles.len(),
-                    sizing["suggested"]
-                ))
+            &format!("{id}: flow is measured from sizes and the record at each end"),
+            match (
+                measured["bytesPerDay"].as_i64(),
+                measured["oldestAgeMs"].as_i64(),
+            ) {
+                (Some(per_day), Some(age)) if per_day > 0 && age > 0 => {
+                    Ok(format!("{per_day} bytes a day, oldest {age} ms"))
+                }
+                other => Err(format!("{other:?}; errors {}", answered["errors"])),
             },
         );
 
-        let missing: Vec<String> = profiles
-            .iter()
-            .filter_map(|entry| {
-                let settings: Vec<&str> = entry["rows"]
+        let fates = |advice: &Value| -> Vec<(String, &'static str)> {
+            let named = |list: &str, fate: &'static str| -> Vec<(String, &'static str)> {
+                advice[list]
                     .as_array()
                     .map(|rows| {
                         rows.iter()
-                            .filter_map(|row| row["setting"].as_str())
+                            .filter_map(|row| row["check"].as_str())
+                            .map(|check| (check.to_owned(), fate))
                             .collect()
                     })
-                    .unwrap_or_default();
-                let wanted = [
-                    "replication factor",
-                    "partitions",
-                    "segment.bytes",
-                    "segment.ms",
-                ];
-                let absent: Vec<&str> = wanted
-                    .iter()
-                    .filter(|name| !settings.contains(name))
-                    .copied()
-                    .collect();
-                (!absent.is_empty()).then(|| format!("{} lacks {absent:?}", entry["profile"]))
-            })
-            .collect();
+                    .unwrap_or_default()
+            };
+            let mut all = named("findings", "found");
+            all.extend(named("passed", "passed"));
+            all.extend(named("skipped", "skipped"));
+            all
+        };
+        let torn: Vec<String> = {
+            let all = fates(advice);
+            all.iter()
+                .filter(|(check, fate)| {
+                    all.iter()
+                        .any(|(other, theirs)| other == check && theirs != fate)
+                })
+                .map(|(check, fate)| format!("{check} is also {fate}"))
+                .collect()
+        };
         acceptance.check(
-            &format!("{id}: every profile answers for replication, partitions and segments"),
-            if missing.is_empty() {
-                Ok(format!("{} profiles", profiles.len()))
+            &format!("{id}: every check found something, passed, or says what it missed"),
+            if torn.is_empty() && !fates(advice).is_empty() {
+                Ok(format!("{} outcome(s)", fates(advice).len()))
             } else {
-                Err(missing.join("; "))
+                Err(format!("{torn:?}"))
             },
         );
 
-        // A number without its derivation is not actionable, which is the
-        // whole claim the `why` column makes.
-        let silent = profiles
+        let findings = advice["findings"].as_array().cloned().unwrap_or_default();
+        let hollow: Vec<String> = findings
             .iter()
-            .filter_map(|entry| entry["rows"].as_array())
-            .flatten()
-            .filter(|row| !row["why"].as_str().is_some_and(|why| why.len() > 40))
-            .count();
-        acceptance.check(
-            &format!("{id}: every recommendation shows its derivation"),
-            if silent == 0 {
-                Ok(format!(
-                    "{} rows",
-                    profiles
-                        .iter()
-                        .filter_map(|entry| entry["rows"].as_array())
-                        .map(Vec::len)
-                        .sum::<usize>()
-                ))
-            } else {
-                Err(format!("{silent} rows carry no why"))
-            },
-        );
-
-        // Kafka cannot lower a partition count. A profile that wants fewer
-        // has to say that rather than print a number somebody will try to
-        // apply.
-        let unapplicable: Vec<String> = profiles
-            .iter()
-            .filter_map(|entry| {
-                let row = entry["rows"]
-                    .as_array()?
-                    .iter()
-                    .find(|row| row["setting"] == "partitions")?;
-                let current: i64 = row["current"].as_str()?.parse().ok()?;
-                let recommended: i64 = row["recommended"].as_str()?.parse().ok()?;
-                let honest = recommended >= current
-                    || row["why"]
+            .filter(|found| {
+                let stated = found["title"]
+                    .as_str()
+                    .is_some_and(|title| title.len() > 20)
+                    && found["detail"]
                         .as_str()
-                        .is_some_and(|why| why.contains("cannot lower"));
-                (!honest)
-                    .then(|| format!("{} wants {recommended} from {current}", entry["profile"]))
+                        .is_some_and(|detail| detail.len() > 40)
+                    && found["evidence"]
+                        .as_array()
+                        .is_some_and(|rows| !rows.is_empty());
+                let change = &found["change"];
+                let actionable = change.is_null()
+                    || (change["setting"]
+                        .as_str()
+                        .is_some_and(|name| !name.is_empty())
+                        && change["recommended"]
+                            .as_str()
+                            .is_some_and(|value| !value.is_empty()));
+                !(stated && actionable)
             })
+            .map(|found| found["check"].to_string())
             .collect();
         acceptance.check(
-            &format!("{id}: a lower partition count is named as impossible, not printed"),
-            if unapplicable.is_empty() {
-                Ok(String::new())
+            &format!("{id}: every finding states its evidence and a usable change"),
+            if hollow.is_empty() {
+                Ok(format!("{} finding(s)", findings.len()))
             } else {
-                Err(unapplicable.join("; "))
+                Err(hollow.join(", "))
+            },
+        );
+
+        // The finding and the tile above it are two renderings of one
+        // measurement, and they must not disagree: records are past retention
+        // exactly when the oldest one is more than a quarter over the limit.
+        let late = match (
+            measured["oldestAgeMs"].as_i64(),
+            measured["retentionMs"].as_i64(),
+        ) {
+            (Some(age), Some(limit)) => {
+                Some(age.saturating_mul(4) > limit.saturating_mul(5) && age - limit >= 600_000)
+            }
+            _ => None,
+        };
+        let says_late = findings
+            .iter()
+            .any(|found| found["check"] == "retentionMet");
+        acceptance.check(
+            &format!("{id}: the retention finding agrees with the age it is shown beside"),
+            match late {
+                Some(late) if late == says_late => Ok(format!("past the limit: {late}")),
+                Some(late) => Err(format!("measured {late}, finding present {says_late}")),
+                // No time limit, or no timestamps: nothing to agree about,
+                // and then there must be no finding either.
+                None if !says_late => Ok("no limit to compare".to_owned()),
+                None => Err("a retention finding with nothing measured".to_owned()),
+            },
+        );
+
+        // A byte cap is only ever recommended where none is set, and the
+        // number is one a broker takes.
+        let caps: Vec<&Value> = findings
+            .iter()
+            .filter(|found| found["change"]["setting"] == "retention.bytes")
+            .collect();
+        acceptance.check(
+            &format!("{id}: a recommended byte cap is a whole number of bytes"),
+            if caps.iter().all(|found| {
+                found["change"]["value"]
+                    .as_str()
+                    .and_then(|value| value.parse::<i64>().ok())
+                    .is_some_and(|bytes| bytes > 0)
+            }) {
+                Ok(format!("{} recommendation(s)", caps.len()))
+            } else {
+                Err(format!("{caps:?}"))
+            },
+        );
+
+        // The analysis attaches the same advice with the scan in hand, so
+        // nothing on it may still be waiting for an analysis.
+        let scanned = &result["advice"];
+        let waiting: Vec<&str> = scanned["skipped"]
+            .as_array()
+            .map(|rows| {
+                rows.iter()
+                    .filter_map(|row| row["reason"].as_str())
+                    .filter(|reason| reason.starts_with("needs the analysis"))
+                    .collect()
+            })
+            .unwrap_or_default();
+        acceptance.check(
+            &format!("{id}: the analysis fills in the checks that needed one"),
+            if scanned["measured"]["withAnalysis"] == true && waiting.is_empty() {
+                Ok(format!("{} outcome(s)", fates(scanned).len()))
+            } else {
+                Err(format!(
+                    "withAnalysis {}, still waiting: {waiting:?}",
+                    scanned["measured"]["withAnalysis"]
+                ))
             },
         );
 

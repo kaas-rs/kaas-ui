@@ -4,10 +4,10 @@ use std::collections::{BTreeMap, HashMap, HashSet};
 
 use axum::Json;
 use axum::extract::{Path, Query, State};
-use kaas_ui_core::dto::{Partition, TopicDetail, TopicSummary};
+use kaas_ui_core::dto::{Partition, TopicDetail, TopicRetention, TopicSummary};
 use kaas_ui_core::envelope::Envelope;
-use kafka_admin::OffsetSpec;
 use kafka_admin::types::oks;
+use kafka_admin::{ConfigResource, OffsetSpec};
 use kafka_meta::MetadataSnapshot;
 use serde::Deserialize;
 
@@ -37,12 +37,12 @@ pub struct TopicQuery {
     pub limit: Option<usize>,
     /// Page offset.
     pub offset: Option<usize>,
-    /// Fetch message counts and on-disk sizes.
+    /// Fetch message counts, on-disk sizes and retention.
     ///
     /// Opt-in because it is the only thing on this route that touches a
     /// broker: everything else is served from the metadata snapshot. The
     /// client asks twice — once without, to paint the table, once with, to
-    /// fill the two columns — so a slow cluster delays two numbers rather
+    /// fill the three columns — so a slow cluster delays three cells rather
     /// than the page.
     #[serde(default)]
     pub metrics: bool,
@@ -79,7 +79,7 @@ pub struct TopicQuery {
         ("order" = Option<String>, Query, description = "asc | desc"),
         ("limit" = Option<usize>, Query, description = "Page size"),
         ("offset" = Option<usize>, Query, description = "Page offset"),
-        ("metrics" = Option<bool>, Query, description = "Fetch message counts and sizes"),
+        ("metrics" = Option<bool>, Query, description = "Fetch message counts, sizes and retention"),
         ("schemas" = Option<bool>, Query, description = "Fill in which subjects name each topic"),
         ("name" = Option<String>, Query, description = "Describe these topics instead of listing"),
     ),
@@ -183,6 +183,13 @@ pub async fn list(
 
     if query.metrics && !sort_needs_metrics {
         errors.extend(enrich(&admin, &snapshot, &mut page).await);
+    }
+    // After paging whatever the sort was: nothing orders by retention, so
+    // the describe names the fifty topics on screen and never the cluster.
+    // A metric sort counts as asking — the client sends one request then,
+    // not two, and reads every metric column off it.
+    if query.metrics || sort_needs_metrics {
+        errors.extend(attach_retention(&admin, &mut page).await);
     }
 
     // After paging, always: unlike a metric there is nothing to sort by here,
@@ -288,6 +295,49 @@ async fn enrich(
         }
     }
 
+    errors
+}
+
+/// Attach each topic's retention, in place.
+///
+/// One `DescribeConfigs` naming every topic on the page. A topic the broker
+/// would not describe keeps `retention: None` and is named in the errors; a
+/// call that fails outright leaves the whole column unanswered and says so
+/// once, rather than once per row.
+async fn attach_retention(
+    admin: &kafka_admin::Admin,
+    topics: &mut [TopicSummary],
+) -> Vec<kaas_ui_core::ResourceError> {
+    let mut errors = Vec::new();
+    if topics.is_empty() {
+        return errors;
+    }
+    let resources: Vec<ConfigResource> = topics
+        .iter()
+        .map(|topic| ConfigResource::topic(topic.name.clone()))
+        .collect();
+    match call("describe_configs", admin.describe_configs(resources)).await {
+        Ok(described) => {
+            let mut by_name: HashMap<String, TopicRetention> = HashMap::new();
+            for (resource, outcome) in &described {
+                let name = resource.name.clone();
+                match outcome {
+                    Ok(entries) => {
+                        if let Some(retention) = TopicRetention::of(entries) {
+                            by_name.insert(name, retention);
+                        }
+                    }
+                    Err(error) => errors.push(kaas_ui_core::ResourceError::new(name, error)),
+                }
+            }
+            for topic in topics.iter_mut() {
+                if let Some(retention) = by_name.get(&topic.name) {
+                    topic.set_retention(*retention);
+                }
+            }
+        }
+        Err(error) => errors.push(error.into_resource_error("DescribeConfigs")),
+    }
     errors
 }
 

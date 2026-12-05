@@ -740,6 +740,74 @@ pub struct TopicSummary {
     /// empty, which is what lets a column say `—` on the topics that have none
     /// without saying it on the ones nobody asked about.
     pub schemas: Option<TopicSchemas>,
+    /// How long the topic keeps its records, when metrics were asked for.
+    ///
+    /// `None` when the question was not asked or the describe did not answer
+    /// for this topic — which is not the same as a topic with no limit, and
+    /// is why the limits sit inside an `Option` of their own.
+    pub retention: Option<TopicRetention>,
+}
+
+/// What a topic's configuration says about how long records are kept.
+///
+/// Both limits, because both apply and the first one reached deletes: a
+/// topic with seven days of `retention.ms` and a gigabyte of
+/// `retention.bytes` keeps whichever is less, and a table that shows only the
+/// days is describing a different topic.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, ToSchema)]
+#[serde(rename_all = "camelCase")]
+pub struct TopicRetention {
+    /// Whether `cleanup.policy` names `delete`.
+    pub deletes: bool,
+    /// Whether it names `compact`.
+    pub compacts: bool,
+    /// `retention.ms`, when it is a limit. `None` is no time limit.
+    pub ms: Option<i64>,
+    /// `retention.bytes`, when it is a limit — **per partition**, which is
+    /// how the broker applies it. `None` is no size limit.
+    pub bytes: Option<i64>,
+    /// The same limit as the topic's size is counted: per partition, times
+    /// the partitions, times the replicas.
+    ///
+    /// What [`TopicSummary::replicated_bytes`] is retained down to, so the
+    /// two can sit side by side as "this much of that much". Comparing a
+    /// topic's whole size with the per-partition figure would show a
+    /// sixteen-partition topic as sixteen times over a limit it is inside.
+    /// `None` where there is no size limit, or the policy does not delete.
+    pub replicated_bytes: Option<i64>,
+}
+
+impl TopicRetention {
+    /// Read the retention out of a topic's described configuration.
+    ///
+    /// `None` when the broker did not report `cleanup.policy`: without it
+    /// there is no telling whether the limits below are even in force, and a
+    /// column that guessed `delete` would print a retention on a topic that
+    /// only compacts.
+    #[must_use]
+    pub fn of(entries: &[ConfigEntry]) -> Option<Self> {
+        let value = |name: &str| {
+            entries
+                .iter()
+                .find(|entry| entry.name == name)
+                .and_then(|entry| entry.value.as_deref())
+        };
+        // Brokers spell "unlimited" as a negative number.
+        let limit = |name: &str| {
+            value(name)
+                .and_then(|raw| raw.trim().parse::<i64>().ok())
+                .filter(|found| *found > 0)
+        };
+        let policy = value("cleanup.policy")?;
+        Some(Self {
+            deletes: policy.split(',').any(|part| part.trim() == "delete"),
+            compacts: policy.split(',').any(|part| part.trim() == "compact"),
+            ms: limit("retention.ms"),
+            bytes: limit("retention.bytes"),
+            // Set by the row it is attached to, which knows the topic's shape.
+            replicated_bytes: None,
+        })
+    }
 }
 
 /// The subjects of one topic, by the side of the record they decode.
@@ -815,7 +883,23 @@ impl TopicSummary {
             logical_bytes: None,
             replicated_bytes: None,
             schemas: None,
+            retention: None,
         }
+    }
+
+    /// Attach the retention its configuration describes.
+    ///
+    /// The size limit is scaled to this topic's shape here, because this is
+    /// where the partition and replica counts are.
+    pub fn set_retention(&mut self, mut retention: TopicRetention) {
+        let copies = i64::try_from(self.partition_count)
+            .unwrap_or(i64::MAX)
+            .saturating_mul(i64::try_from(self.replication_factor.max(1)).unwrap_or(i64::MAX));
+        retention.replicated_bytes = retention
+            .bytes
+            .filter(|_| retention.deletes)
+            .map(|per_partition| per_partition.saturating_mul(copies));
+        self.retention = Some(retention);
     }
 
     /// Attach sizes from `topic_sizes()`.
@@ -1881,6 +1965,76 @@ mod tests {
             partitions,
             error: None,
         }
+    }
+
+    fn config(name: &str, value: &str) -> ConfigEntry {
+        ConfigEntry {
+            name: name.to_owned(),
+            value: Some(value.to_owned()),
+            source: ConfigSource::TopicConfig,
+            is_sensitive: false,
+            read_only: false,
+            documentation: None,
+        }
+    }
+
+    /// The size limit beside the size has to be in the size's units.
+    ///
+    /// `retention.bytes` is per partition and the list's size is every
+    /// replica of every partition. Ten gigabytes on sixteen partitions with
+    /// three replicas is a topic that may hold 480 GiB, and a column that
+    /// printed "150 / 10 GiB" would be reporting a healthy topic as fifteen
+    /// times over.
+    #[test]
+    fn a_size_limit_is_scaled_to_the_topic_it_is_shown_beside() {
+        let info = topic_info(
+            (0..16)
+                .map(|index| partition_info(index, vec![1, 2, 3], vec![1, 2, 3]))
+                .collect(),
+        );
+        let mut summary = TopicSummary::of(&info);
+        let retention = TopicRetention::of(&[
+            config("cleanup.policy", "delete"),
+            config("retention.ms", "604800000"),
+            config("retention.bytes", "10737418240"),
+        ])
+        .unwrap();
+        assert_eq!(retention.replicated_bytes, None, "not until it has a shape");
+        summary.set_retention(retention);
+
+        let attached = summary.retention.unwrap();
+        assert_eq!(attached.ms, Some(604_800_000));
+        assert_eq!(attached.bytes, Some(10_737_418_240), "as configured");
+        assert_eq!(attached.replicated_bytes, Some(10_737_418_240 * 16 * 3));
+    }
+
+    #[test]
+    fn unlimited_is_no_limit_and_a_compacted_topic_applies_none() {
+        let unlimited = TopicRetention::of(&[
+            config("cleanup.policy", "delete"),
+            config("retention.ms", "-1"),
+            config("retention.bytes", "-1"),
+        ])
+        .unwrap();
+        assert_eq!((unlimited.ms, unlimited.bytes), (None, None));
+
+        // A topic that only compacts still carries the keys; it deletes by
+        // neither, so there is no size it is retained down to.
+        let mut summary = TopicSummary::of(&topic_info(vec![partition_info(0, vec![1], vec![1])]));
+        summary.set_retention(
+            TopicRetention::of(&[
+                config("cleanup.policy", "compact"),
+                config("retention.bytes", "1073741824"),
+            ])
+            .unwrap(),
+        );
+        let attached = summary.retention.unwrap();
+        assert!(attached.compacts && !attached.deletes);
+        assert_eq!(attached.replicated_bytes, None);
+
+        // And a broker that does not say what the policy is gets no answer
+        // rather than an assumed one.
+        assert_eq!(TopicRetention::of(&[config("retention.ms", "1000")]), None);
     }
 
     /// The rule that used to exist twice, in two languages.

@@ -7,6 +7,7 @@
 //! minted against.
 
 pub mod admin;
+pub mod advice;
 pub mod analysis;
 pub mod auth;
 pub mod capabilities;

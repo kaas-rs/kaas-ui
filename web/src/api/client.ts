@@ -1,6 +1,7 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query"
 import type {
   Acl,
+  Advice,
   BrokerTls,
   Capabilities,
   ClusterCard,
@@ -416,6 +417,25 @@ export function useTopicSize(env: string, id: string, topic: string) {
         `${cluster(env, id)}/topics/${encode(topic)}?size=true&offsets=false`
       ),
     refetchInterval: METRICS_REFRESH,
+  })
+}
+
+/**
+ * The advisor's findings for one topic.
+ *
+ * A handful of bounded reads per partition and no scan, so it is an ordinary
+ * query. Not refetched on an interval: the reader is working down a list, and
+ * a finding that reorders itself under the cursor is worse than one that is a
+ * minute old — the page says when it was measured and offers the refresh.
+ */
+export function useTopicAdvice(env: string, id: string, topic: string) {
+  return useQuery({
+    queryKey: ["topic-advice", env, id, topic],
+    queryFn: () =>
+      get<Envelope<Advice>>(
+        `${cluster(env, id)}/topics/${encode(topic)}/advice`
+      ),
+    staleTime: 60_000,
   })
 }
 

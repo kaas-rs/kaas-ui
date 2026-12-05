@@ -133,7 +133,7 @@ GET  …/clusters/{id}/brokers                                    [1]
 GET  …/clusters/{id}/brokers/{node}/log-dirs                    [1]
 GET  …/clusters/{id}/configs?resource=broker:1                  [1]
 
-GET  …/clusters/{id}/topics                                     [2] list
+GET  …/clusters/{id}/topics                                     [2] list; ?metrics=true adds messages, size and retention
 GET  …/clusters/{id}/topics/{topic}                             [2] detail + partitions
 GET  …/clusters/{id}/topics/{topic}/configs                     [2]
 GET  …/clusters/{id}/topics/{topic}/offsets?spec=latest         [2]
@@ -142,6 +142,8 @@ GET  …/clusters/{id}/topics/{topic}/messages/tail?limit=500     [3] one shot, 
 GET  …/clusters/{id}/topics/{topic}/messages?mode=…             [3] one bounded page
 GET  …/clusters/{id}/topics/{topic}/messages/stream?mode=…      [3] text/event-stream
 GET  …/clusters/{id}/topics/{topic}/messages/{part}/{offset}    [3] one record, whole
+GET  …/clusters/{id}/topics/{topic}/analysis                    [6] text/event-stream: a full-topic scan, folded
+GET  …/clusters/{id}/topics/{topic}/advice                      [6] the advisor: what to change, with no scan
 
 GET  /auth/login?connector=…                                    [4] optional, skips the chooser
 GET  /auth/callback                                             [4]

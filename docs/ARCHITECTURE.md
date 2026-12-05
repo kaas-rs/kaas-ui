@@ -73,7 +73,7 @@ The dependency order, lowest first: `kaas-ui-auth` and `kaas-ui-serde`, then
 | `kaas-ui-auth` | Identity (`Principal`), roles (`Policy` → `Access`), the write gate (`Grant`), the audit log and the OIDC exchange. It names no identity provider. | nothing in the workspace |
 | `kaas-ui-serde` | Payload decoding: Confluent framing, the ccompat registry client, Avro, Protobuf and JSON Schema codecs, subject naming. | nothing in the workspace |
 | `kaas-ui-connect` | The Connect REST client. Reads go through one private `get_json`, and `writer.rs` is the only file that sends a non-GET. Connector configs are redacted before any public type holds them. | auth, serde |
-| `kaas-ui-core` | Config, the registry and its handles, lazy connection, capability projection, DTOs, admin describes, topic analysis, sizing advice, TLS inspection. It has no HTTP code. | auth, serde, connect, kaas-lib |
+| `kaas-ui-core` | Config, the registry and its handles, lazy connection, capability projection, DTOs, admin describes, topic analysis, the advisor, TLS inspection. It has no HTTP code. | auth, serde, connect, kaas-lib |
 | `kaas-ui-api` | The router, handlers, the `Caller` extractor, the error and envelope mapping, SSE streaming, and the OpenAPI document. It never opens a socket itself. | all of the above |
 | `kaas-ui-server` | `main`: load config, build the registry, start connectors, watch the config file, discover OIDC, proxy Dex, serve the embedded frontend. | api, auth, core |
 | `xtask` | `ci`, `live`, `login`, `docs`, `link`/`unlink`. | — |

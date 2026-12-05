@@ -1,8 +1,8 @@
 import { Link } from "@tanstack/react-router"
 
-import type { TopicSchemas, TopicSummary } from "@/api/types"
+import type { TopicRetention, TopicSchemas, TopicSummary } from "@/api/types"
 import { HintHead, RESOURCE_KINDS, SortableHead } from "@/components/domain"
-import { bytes, count } from "@/lib/format"
+import { byteLimit, bytes, bytesOfLimit, count, span } from "@/lib/format"
 import {
   Table,
   TableBody,
@@ -39,6 +39,73 @@ function Metric({
       title={pending ? "still asking" : undefined}
     >
       {pending ? "·" : "—"}
+    </span>
+  )
+}
+
+/**
+ * How long a topic keeps records, by the clock.
+ *
+ * The time limit only. The size limit is in the size column, beside the size
+ * it limits, where the two read as one fact.
+ *
+ * The same three states as the metric cells: `·` while the describe is out,
+ * `—` when it came back without this topic, and otherwise what the
+ * configuration says — including `no limit`, which is an answer.
+ */
+function RetentionCell({
+  retention,
+  pending,
+}: {
+  retention: TopicRetention | null
+  pending: boolean
+}) {
+  if (!retention) {
+    return (
+      <span
+        className="text-ink-faint"
+        title={pending ? "still asking" : undefined}
+      >
+        {pending ? "·" : "—"}
+      </span>
+    )
+  }
+  const parts: string[] = []
+  if (retention.compacts) parts.push("compact")
+  // The limit only deletes when the policy says delete. A topic that only
+  // compacts carries a `retention.ms` it never applies.
+  if (retention.deletes) {
+    parts.push(retention.ms === null ? "no limit" : span(retention.ms))
+  }
+  return <>{parts.join(" · ") || "—"}</>
+}
+
+/**
+ * The topic's size, and the size it is retained down to where a limit is set.
+ *
+ * `0.6 / 10 GiB` is two facts that only mean something together: how much is
+ * there, and how much may be. The limit is `retention.bytes` scaled to what
+ * the size counts — every replica of every partition — because the setting is
+ * per partition and the size is not, and a sixteen-partition topic compared
+ * with its per-partition figure looks sixteen times over a limit it is
+ * inside. The hint spells the multiplication out.
+ *
+ * A topic with no size limit shows its size alone: the absence of a limit is
+ * not a number to print, and the advisor is where it is said.
+ */
+function SizeCell({ row, pending }: { row: TopicSummary; pending: boolean }) {
+  const limit = row.retention?.replicatedBytes ?? null
+  const perPartition = row.retention?.bytes ?? null
+  if (row.replicatedBytes === null || limit === null || perPartition === null) {
+    return (
+      <Metric value={row.replicatedBytes} render={bytes} pending={pending} />
+    )
+  }
+  return (
+    <span
+      title={`retention.bytes is ${byteLimit(perPartition)} per partition: × ${row.partitionCount} partition(s) × ${row.replicationFactor} replica(s) = ${byteLimit(limit)}`}
+    >
+      {bytesOfLimit(row.replicatedBytes, limit)}
     </span>
   )
 }
@@ -192,6 +259,14 @@ export function TopicTable({
                 right
               />
             ) : null}
+            {/* Not sortable, for the reason the schema column is not: it is
+                a describe over the page, and ordering by it would mean
+                describing every topic on the cluster first. */}
+            <HintHead
+              label="retention"
+              hint="how long records are kept, from retention.ms — the size limit, where one is set, is in the size column"
+              right
+            />
             {heading(
               "messages",
               "messages",
@@ -201,7 +276,7 @@ export function TopicTable({
             {heading(
               "size",
               "size",
-              "bytes on disk across every replica, not one copy",
+              "bytes on disk across every replica, not one copy — and, after the slash, the size retention.bytes keeps the topic down to, where one is set",
               true
             )}
           </TableRow>
@@ -269,6 +344,12 @@ export function TopicTable({
                     {topic.replicationFactor}
                   </TableCell>
                 ) : null}
+                <TableCell className="text-right font-mono whitespace-nowrap">
+                  <RetentionCell
+                    retention={row.retention}
+                    pending={metricsPending}
+                  />
+                </TableCell>
                 <TableCell className="text-right font-mono">
                   <Metric
                     value={row.messageCount}
@@ -276,12 +357,8 @@ export function TopicTable({
                     pending={metricsPending}
                   />
                 </TableCell>
-                <TableCell className="text-right font-mono">
-                  <Metric
-                    value={row.replicatedBytes}
-                    render={bytes}
-                    pending={metricsPending}
-                  />
+                <TableCell className="text-right font-mono whitespace-nowrap">
+                  <SizeCell row={row} pending={metricsPending} />
                 </TableCell>
               </TableRow>
             )

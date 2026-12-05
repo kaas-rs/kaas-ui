@@ -295,6 +295,28 @@ export interface TopicSummary {
    * is a different fact and has to look like one.
    */
   schemas: TopicSchemas | null
+  /**
+   * How long the topic keeps records. Null until `?metrics=true` answers and
+   * where the describe did not — which is not a topic with no limit: that is
+   * an object whose two limits are null.
+   */
+  retention: TopicRetention | null
+}
+
+/** What a topic's configuration says about how long records are kept. */
+export interface TopicRetention {
+  deletes: boolean
+  compacts: boolean
+  /** `retention.ms` when it is a limit; null is no time limit. */
+  ms: number | null
+  /** `retention.bytes` when it is a limit, **per partition**; null is no size limit. */
+  bytes: number | null
+  /**
+   * The same limit as `replicatedBytes` is counted — per partition, times
+   * partitions, times replicas — so the two can be read as "this much of
+   * that much". Null where there is no size limit in force.
+   */
+  replicatedBytes: number | null
 }
 
 /**
@@ -434,13 +456,13 @@ export interface TopicAnalysis {
   partitionStats: AnalysisStats[]
   errors: ResourceError[]
   /**
-   * What the numbers above imply about how this topic is configured.
+   * The advisor's findings, with the checks only a scan can run filled in.
    *
-   * Attached after the fold, from two describes the scan's own cost makes
-   * free by comparison. Absent when neither answered — the statistics stand
-   * on their own, and a missing recommendation is not a missing result.
+   * The same shape the advice route returns without a scan. Absent when the
+   * topic left the metadata snapshot while it was being read — the statistics
+   * stand on their own.
    */
-  sizing?: SizingAdvice
+  advice?: Advice
 }
 
 export interface ConfigEntry {
@@ -460,150 +482,133 @@ export interface ConfigResourceEntry {
   entries: ConfigEntry[]
 }
 
-/** How confident a sizing diagnostic is, not how much it matters. */
-export type Severity = "warn" | "info"
+/** Which of the advisor's two questions a check answers. */
+export type AdviceCategory = "safety" | "performance"
+
+/** `act` is something measured that is wrong now; `consider` would make it safer or faster. */
+export type AdviceSeverity = "act" | "consider"
 
 /**
- * What a sizing diagnostic is about.
+ * The advisor's checks.
  *
- * The stable half of a finding: the prose moves, this does not, so a chip or
- * a link may key on it.
+ * The stable half of a finding: the prose moves, this does not, so a link or
+ * an acceptance assertion may key on it.
  */
-export type DiagnosticCode =
-  | "retentionOutlivesItsSegment"
-  | "retentionBytesSmallerThanSegment"
-  | "noRetentionAtAll"
-  | "compactedTailNeverCleaned"
-  | "segmentAboveIndexCeiling"
-  | "skewedPartitions"
+export type AdviceCheck =
+  | "byteCap"
+  | "retentionMet"
+  | "capBelowSegment"
+  | "replication"
+  | "futureTimestamps"
+  | "compaction"
+  | "partitionSpread"
+  | "leaderSpread"
+  | "segmentRoll"
+  | "recordOverhead"
 
-export interface Diagnostic {
-  code: DiagnosticCode
-  severity: Severity
-  summary: string
-  /** The derivation. Every number in it came from the cluster. */
+/** Where a change is made: one line of topic configuration, somebody's producer, or the cluster. */
+export type AdviceTarget = "topicConfig" | "producer" | "cluster"
+
+export interface AdviceChange {
+  setting: string
+  /** With `(default)` where nobody set it. Null when the broker did not report the key. */
+  current: string | null
+  recommended: string
+  /** The value as the broker takes it, for the line that gets copied. */
+  value?: string
+}
+
+export interface AdviceEvidence {
+  label: string
+  value: string
+}
+
+export interface AdviceFinding {
+  check: AdviceCheck
+  category: AdviceCategory
+  severity: AdviceSeverity
+  target: AdviceTarget
+  /** One sentence, with the measured numbers in it. */
+  title: string
   detail: string
-  /** The partitions the evidence came from. Absent when it came from configuration alone. */
+  change?: AdviceChange
+  evidence: AdviceEvidence[]
+  /** The partitions the evidence came from, where it came from some of them. */
   partitions?: number[]
+  /** Whether a finished analysis went into this — see `withAnalysis` in the advisor. */
+  fromAnalysis: boolean
 }
 
-export interface SettingValue {
-  name: string
-  value: string | null
-  isExplicit: boolean
+/** A check that ran and found nothing to change, with the number that made it pass. */
+export interface AdvicePassed {
+  check: AdviceCheck
+  category: AdviceCategory
+  label: string
+  note: string
+  fromAnalysis: boolean
 }
 
-export interface SizeEvidence {
-  logicalBytes: number
-  smallestPartitionBytes: number
-  largestPartitionBytes: number
-  /** Against `Topology.partitions`, how much of the topic the evidence covers. */
-  partitionsMeasured: number
+/** A check an input was missing for. */
+export interface AdviceSkipped {
+  check: AdviceCheck
+  category: AdviceCategory
+  label: string
+  reason: string
 }
 
-/** The topic's shape, which is metadata rather than measurement. */
-export interface Topology {
+export interface AdvicePartition {
+  partition: number
+  bytes: number | null
+  records: number | null
+  oldestMs: number | null
+  newestMs: number | null
+  bytesPerSec: number | null
+  recentBytes: number | null
+  live: boolean
+}
+
+/**
+ * What the advisor measured.
+ *
+ * Every field is null where it was not measured rather than 0 — a topic whose
+ * sizes did not arrive holds an unknown number of bytes, not none.
+ */
+export interface AdviceMeasured {
   partitions: number
   replicationFactor: number
   brokers: number
-}
-
-/**
- * What the scan measured, in the units the advice reasons in.
- *
- * Every field is null where its divisor was zero rather than 0 — an idle topic
- * has no write rate, and a zero would put a one-partition recommendation on a
- * topic nobody has produced to yet.
- */
-export interface Measured {
-  records: number
-  complete: boolean
-  windowMs: number | null
-  /** The resolution the peak was measured at: the scan buckets by hour. */
-  bucketMs: number
-  meanRecordsPerSec: number | null
-  peakRecordsPerSec: number | null
-  peakToMean: number | null
-  bytesPerRecord: number | null
-  bytesPerRecordSource: string
-  payloadBytesPerRecord: number | null
-  /** Payload over on-disk bytes. Above 1 is compression working. */
-  compressionRatio: number | null
-  meanBytesPerSec: number | null
-  peakBytesPerSec: number | null
-  partitionSkew: number | null
-  keyedFraction: number | null
-  distinctKeyFraction: number | null
-  tombstoneFraction: number | null
+  /** One copy: the leaders' copies summed. */
+  bytes: number | null
+  records: number | null
+  /** The last 24 hours, estimated from each partition's bytes over the time they span. */
+  bytesPerDay: number | null
+  recordsPerDay: number | null
+  /** The longest span any partition's flow rests on. */
+  historyMs: number | null
+  oldestAgeMs: number | null
+  /** `retention.ms` when it is a limit. */
+  retentionMs: number | null
+  /** `retention.bytes` per partition when it is a limit. */
+  retentionBytes: number | null
+  partitionsInUse: number | null
+  /** Whether that count is over the last day's writes rather than what is retained. */
+  inUseIsRecent: boolean
+  /** Whether a finished analysis was available to the checks that need one. */
+  withAnalysis: boolean
   clock?: string
+  perPartition: AdvicePartition[]
 }
 
-/** The numbers nothing in a log can supply. Defaults, and labelled as such. */
-export interface Assumptions {
-  produceMibPerSecPerPartition: number
-  consumeMibPerSecPerConsumer: number
-  headroomPercent: number
-  segmentsPerRetention: number
-  throughputSegmentsPerRetention: number
-  compactedRollMinutes: number
-  overshootPercent: number
-  minSegmentMib: number
-  targetReplication: number
-  burstRatio: number
-  highThroughputMibPerSec: number
-  precisionWindowHours: number
-  smallRecordKib: number
-}
-
-/** What a topic is for, which nothing in its log records. */
-export type Profile =
-  | "balanced"
-  | "compactedChangelog"
-  | "highThroughput"
-  | "lowLatency"
-  | "bursty"
-  | "streamsInternal"
-  | "retentionPrecision"
-
-/** Which way a row points. */
-export type Change = "increase" | "decrease" | "keep" | "review"
-
-export interface Recommendation {
-  setting: string
-  current: string | null
-  /** Null when the measurement did not support a number; `why` says which input was missing. */
-  recommended: string | null
-  change: Change
-  why: string
-  /** What is irreversible about making the change. */
-  caution?: string
-}
-
-export interface ProfileAdvice {
-  profile: Profile
-  label: string
-  optimises: string
-  /** Whether this topic's signals point here. */
-  matched: boolean
-  /** Why it matched, or what would make it match. */
-  signal: string
-  rows: Recommendation[]
-}
-
-export interface SizingAdvice {
+/** The advisor's whole answer for one topic. */
+export interface Advice {
   topic: string
-  topology: Topology
-  settings: SettingValue[]
-  /** Absent when log dirs did not answer — never because the topic is empty. */
-  sizes?: SizeEvidence
-  measured: Measured
-  assumptions: Assumptions
-  /** The profile the signals point at. The card opens here and says why. */
-  suggested: Profile
-  suggestedBecause: string
-  /** All seven, so switching between them costs no request. */
-  profiles: ProfileAdvice[]
-  diagnostics: Diagnostic[]
+  /** When the facts were read, epoch milliseconds. */
+  measuredAt: number
+  measured: AdviceMeasured
+  /** What to change, worst first. */
+  findings: AdviceFinding[]
+  passed: AdvicePassed[]
+  skipped: AdviceSkipped[]
 }
 
 export interface LogDirReplica {

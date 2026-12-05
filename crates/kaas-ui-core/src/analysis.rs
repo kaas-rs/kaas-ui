@@ -483,7 +483,7 @@ impl TopicAnalysisBuilder {
                 .map(|(&partition, accumulator)| accumulator.render(Some(partition)))
                 .collect(),
             errors,
-            sizing: None,
+            advice: None,
         }
     }
 }
@@ -565,24 +565,25 @@ pub struct TopicAnalysis {
     /// the API uses, so a partition lost mid-scan is a named entry rather
     /// than a discarded result.
     pub errors: Vec<ResourceError>,
-    /// What the numbers above imply about how this topic is configured.
+    /// The advisor's findings, with the checks only a scan can run filled in.
     ///
-    /// Attached after the fold, from two describes the scan's own cost makes
-    /// free by comparison. `None` when neither answered — the statistics
-    /// stand on their own, and a missing recommendation is not a missing
-    /// result.
+    /// The same [`Advice`](crate::advisor::Advice) the topic's advice route
+    /// returns without a scan, rebuilt here because the fold adds what those
+    /// checks were missing: payload bytes, distinct keys, whether records
+    /// carry keys. `None` when the topic left the metadata snapshot while it
+    /// was being read — the statistics stand on their own.
     #[serde(skip_serializing_if = "Option::is_none")]
-    pub sizing: Option<crate::sizing::SizingAdvice>,
+    pub advice: Option<crate::advisor::Advice>,
 }
 
 impl TopicAnalysis {
-    /// Attach the sizing advice derived from this result.
+    /// Attach the advice derived with this result.
     ///
     /// Consuming, `#[must_use]`, `with_`: the pump owns the result and hands
     /// it straight to the encoder, so there is no row to mutate in place.
     #[must_use]
-    pub fn with_sizing(mut self, advice: crate::sizing::SizingAdvice) -> Self {
-        self.sizing = Some(advice);
+    pub fn with_advice(mut self, advice: crate::advisor::Advice) -> Self {
+        self.advice = Some(advice);
         self
     }
 }

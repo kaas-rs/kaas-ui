@@ -11,31 +11,28 @@ import {
   useResolvedDateOrder,
 } from "@/lib/settings"
 
-import type { TopicSearch } from "@/features/messages/search"
-
-import { AnalysisRail } from "./analysis-rail"
 import { HourlyChart } from "./hourly-chart"
 import { PartitionStatsTable } from "./partition-stats-table"
 import { SizeTable } from "./size-table"
-import { SizingAdviceSections } from "./sizing-advice"
-import { resolveAnalysisView } from "./views"
 
+/**
+ * What a finished scan folded: the statistics sub-page, and only that.
+ *
+ * The rail and the advisor used to live in here, because the advice was
+ * derived from this result and could not exist without it. The advisor now
+ * measures for itself, so both moved up to `topic-statistics.tsx` and this is
+ * a plain rendering of one value.
+ */
 export function AnalysisResult({
   result,
   onRerun,
-  search,
-  onSearch,
 }: {
   result: TopicAnalysis
   onRerun(): void
-  /** The topic page's URL state — the same object the message browser reads. */
-  search: TopicSearch
-  onSearch(next: Partial<TopicSearch>): void
 }) {
   const timeZone = displayTimeZone()
   const dateOrder = useResolvedDateOrder()
   const totals = result.totalStats
-  const view = resolveAnalysisView(search.view, result)
 
   const fractionNote =
     result.scannedFraction !== undefined
@@ -75,19 +72,9 @@ export function AnalysisResult({
         </p>
       ) : null}
 
-      {/* The rail first in the DOM and on the right from `sm` up:
-          `flex-row-reverse` gets the placement without costing a screen
-          reader — or a phone, where it lands above the content it steers. */}
-      <div className="flex flex-col gap-6 sm:flex-row-reverse sm:items-start">
-        <AnalysisRail
-          result={result}
-          active={view}
-          onSelect={(next) => onSearch({ view: next })}
-        />
-        <div className="min-w-0 flex-1 space-y-6">
-          {view === "statistics" ? (
-            <>
-              {/* The overview: what the run was, and the headline numbers it
+      <div className="space-y-6">
+        <>
+          {/* The overview: what the run was, and the headline numbers it
                   produced. No heading over it — a card that opens the page and
                   holds its headline figures does not need a word above it
                   saying that it does.
@@ -98,150 +85,126 @@ export function AnalysisResult({
                   reason the rail marks its selected item with it. Every card
                   below is the ordinary raised one, so this reads as the top of
                   the page without a second border weight or a shadow. */}
-              <Card className="bg-rust/10 border-rust/40 space-y-4 px-5 py-4">
-                <dl className="grid grid-cols-2 gap-x-6 gap-y-3 text-[13px] sm:grid-cols-4">
-                  <Stat
-                    label="messages scanned"
-                    value={count(totals.totalMsgs)}
-                    hint="records read and folded — on a compacted or transactional topic this is legitimately below the offset span"
-                  />
-                  <Stat
-                    label="payload bytes"
-                    value={bytes(
-                      (totals.keySize?.sum ?? 0) + (totals.valueSize?.sum ?? 0)
-                    )}
-                    note="keys + values"
-                    hint="the bytes actually carried by keys and values, before replication — not the on-disk size"
-                  />
-                  <Stat
-                    label="≈ unique keys"
-                    value={count(totals.approxUniqKeys)}
-                    note="estimate"
-                    hint="distinct keys, from a cardinality sketch (±1.6%) — against the records that carry a key (messages scanned less null keys) it reads as compaction headroom"
-                  />
-                  <Stat
-                    label="≈ unique values"
-                    value={count(totals.approxUniqValues)}
-                    note="estimate"
-                    hint="distinct values, from the same sketch — far below the message count means repeated payloads"
-                  />
-                  <Stat
-                    label="null keys"
-                    value={count(totals.nullKeys)}
-                    hint="records written without a key; they partition round-robin and can never be compacted together"
-                  />
-                  <Stat
-                    label="tombstones"
-                    value={count(totals.nullValues)}
-                    note="null values"
-                    hint="records with a null value — deletion markers on a compacted topic, and not the same as an empty value"
-                  />
-                  <Stat
-                    label="no timestamp"
-                    value={count(totals.missingTimestamps)}
-                    note={
-                      totals.missingTimestamps > 0
-                        ? "excluded from the chart"
-                        : undefined
-                    }
-                    hint="records whose producer set no timestamp; counted here rather than plotted as 1970"
-                  />
-                  <Stat
-                    label="malformed batches"
-                    value={count(totals.malformedBatches)}
-                    tone={totals.malformedBatches > 0 ? "warn" : undefined}
-                    hint="batches that would not decode at the protocol level — skipped and counted, the scan continues past them"
-                  />
-                </dl>
-                {/* One line: the window the records span, the clock that
+          <Card className="bg-rust/10 border-rust/40 space-y-4 px-5 py-4">
+            <dl className="grid grid-cols-2 gap-x-6 gap-y-3 text-[13px] sm:grid-cols-4">
+              <Stat
+                label="messages scanned"
+                value={count(totals.totalMsgs)}
+                hint="records read and folded — on a compacted or transactional topic this is legitimately below the offset span"
+              />
+              <Stat
+                label="payload bytes"
+                value={bytes(
+                  (totals.keySize?.sum ?? 0) + (totals.valueSize?.sum ?? 0)
+                )}
+                note="keys + values"
+                hint="the bytes actually carried by keys and values, before replication — not the on-disk size"
+              />
+              <Stat
+                label="≈ unique keys"
+                value={count(totals.approxUniqKeys)}
+                note="estimate"
+                hint="distinct keys, from a cardinality sketch (±1.6%) — against the records that carry a key (messages scanned less null keys) it reads as compaction headroom"
+              />
+              <Stat
+                label="≈ unique values"
+                value={count(totals.approxUniqValues)}
+                note="estimate"
+                hint="distinct values, from the same sketch — far below the message count means repeated payloads"
+              />
+              <Stat
+                label="null keys"
+                value={count(totals.nullKeys)}
+                hint="records written without a key; they partition round-robin and can never be compacted together"
+              />
+              <Stat
+                label="tombstones"
+                value={count(totals.nullValues)}
+                note="null values"
+                hint="records with a null value — deletion markers on a compacted topic, and not the same as an empty value"
+              />
+              <Stat
+                label="no timestamp"
+                value={count(totals.missingTimestamps)}
+                note={
+                  totals.missingTimestamps > 0
+                    ? "excluded from the chart"
+                    : undefined
+                }
+                hint="records whose producer set no timestamp; counted here rather than plotted as 1970"
+              />
+              <Stat
+                label="malformed batches"
+                value={count(totals.malformedBatches)}
+                tone={totals.malformedBatches > 0 ? "warn" : undefined}
+                hint="batches that would not decode at the protocol level — skipped and counted, the scan continues past them"
+              />
+            </dl>
+            {/* One line: the window the records span, the clock that
                     stamped them, and when this run happened. To the second
                     rather than the millisecond — a millisecond tells two
                     records apart and says nothing about a range or a clock.
 
                     The record timestamps are mono because the broker said
                     them; "analysed … in …" is ours, so it is not. */}
-                <div className="text-ink-muted flex flex-wrap items-center justify-between gap-x-4 gap-y-2 text-[12px]">
-                  <p>
-                    {totals.minTimestamp !== undefined &&
-                    totals.maxTimestamp !== undefined ? (
-                      <>
-                        <span className="font-mono">
-                          {formatClock(
-                            totals.minTimestamp,
-                            timeZone,
-                            dateOrder
-                          )}
-                        </span>
-                        {" → "}
-                        <span className="font-mono">
-                          {formatClock(
-                            totals.maxTimestamp,
-                            timeZone,
-                            dateOrder
-                          )}
-                        </span>
-                        {result.clock ? <> · {result.clock}</> : null}
-                        {" · "}
-                      </>
-                    ) : null}
-                    analysed{" "}
-                    {formatClock(result.startedAt, timeZone, dateOrder)} in{" "}
-                    {duration(result.finishedAt - result.startedAt)}
-                  </p>
-                  <Button size="sm" variant="outline" onClick={onRerun}>
-                    analyse again
-                  </Button>
-                </div>
+            <div className="text-ink-muted flex flex-wrap items-center justify-between gap-x-4 gap-y-2 text-[12px]">
+              <p>
+                {totals.minTimestamp !== undefined &&
+                totals.maxTimestamp !== undefined ? (
+                  <>
+                    <span className="font-mono">
+                      {formatClock(totals.minTimestamp, timeZone, dateOrder)}
+                    </span>
+                    {" → "}
+                    <span className="font-mono">
+                      {formatClock(totals.maxTimestamp, timeZone, dateOrder)}
+                    </span>
+                    {result.clock ? <> · {result.clock}</> : null}
+                    {" · "}
+                  </>
+                ) : null}
+                analysed {formatClock(result.startedAt, timeZone, dateOrder)} in{" "}
+                {duration(result.finishedAt - result.startedAt)}
+              </p>
+              <Button size="sm" variant="outline" onClick={onRerun}>
+                analyse again
+              </Button>
+            </div>
+          </Card>
+
+          <Section title="Record sizes">
+            <Card>
+              <CardContent className="space-y-2">
+                <SizeTable
+                  keySize={totals.keySize}
+                  valueSize={totals.valueSize}
+                />
+                <p className="text-[11px] text-ink-faint">
+                  min, avg, max and sum are exact; the percentiles are sketch
+                  estimates with a bounded ±4% relative error.
+                </p>
+              </CardContent>
+            </Card>
+          </Section>
+
+          {totals.hourlyMsgCounts.length > 0 ? (
+            <Section title="Messages per hour">
+              <Card>
+                <CardContent className="space-y-2">
+                  <HourlyChart
+                    stats={totals}
+                    timeZone={timeZone}
+                    clock={result.clock ?? null}
+                  />
+                </CardContent>
               </Card>
-
-              <Section title="Record sizes">
-                <Card>
-                  <CardContent className="space-y-2">
-                    <SizeTable
-                      keySize={totals.keySize}
-                      valueSize={totals.valueSize}
-                    />
-                    <p className="text-[11px] text-ink-faint">
-                      min, avg, max and sum are exact; the percentiles are
-                      sketch estimates with a bounded ±4% relative error.
-                    </p>
-                  </CardContent>
-                </Card>
-              </Section>
-
-              {totals.hourlyMsgCounts.length > 0 ? (
-                <Section title="Messages per hour">
-                  <Card>
-                    <CardContent className="space-y-2">
-                      <HourlyChart
-                        stats={totals}
-                        timeZone={timeZone}
-                        clock={result.clock ?? null}
-                      />
-                    </CardContent>
-                  </Card>
-                </Section>
-              ) : null}
-
-              <Section title="Per partition">
-                <PartitionStatsTable partitions={result.partitionStats} />
-              </Section>
-            </>
+            </Section>
           ) : null}
 
-          {/* The advice rides on this result rather than on a route of its
-              own: it needs the write rate the fold measured, and metadata
-              cannot supply one. A scan the two describes behind it could not
-              follow leaves the statistics intact and this sub-page absent —
-              which is what the rail says in place of its hint. */}
-          {view === "advisor" && result.sizing ? (
-            <SizingAdviceSections
-              advice={result.sizing}
-              profile={search.profile}
-              onProfile={(profile) => onSearch({ profile })}
-            />
-          ) : null}
-        </div>
+          <Section title="Per partition">
+            <PartitionStatsTable partitions={result.partitionStats} />
+          </Section>
+        </>
       </div>
     </div>
   )

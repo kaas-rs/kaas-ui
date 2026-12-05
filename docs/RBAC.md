@@ -139,7 +139,7 @@ roles:
 | resource | named by | actions | what it guards |
 |---|---|---|---|
 | `cluster_config` | — | `view` | cluster detail, brokers, log dirs, TLS, cluster configs, capabilities, and the admin screens: ACLs, quotas, SCRAM users, reassignments, transactions, producers |
-| `topic` | topic name | `view`, `messages_read` | `view`: the topic list, detail, offsets and configs. `messages_read`: the records themselves (tail, page, stream, single record) and topic analysis |
+| `topic` | topic name | `view`, `messages_read` | `view`: the topic list, detail, offsets and configs. `messages_read`: the records themselves (tail, page, stream, single record), topic analysis and the advisor |
 | `consumer` | group id | `view` | consumer groups, members, committed offsets and lag |
 | `connect` | Connect cluster id | `view`, `create` | `view`: seeing a Connect cluster and its connectors at all. `create`: creating a connector on it |
 | `connector` | connector name | `operate`, `edit`, `delete`, `reset_offsets` | the Connect writes, see [Writes](#writes) |
@@ -216,9 +216,11 @@ one JSON line per entry on stdout, collected by the cluster's log pipeline.
  "firstOffset":1200,"lastOffset":1219,"records":20}
 ```
 
-`action` is one of `tail`, `page`, `record`, `stream` and `analysis`. A stream
-or an analysis is recorded when it opens, because that is when disclosure
-begins. Offsets and counts come from what was returned, not from what was
+`action` is one of `tail`, `page`, `record`, `stream`, `analysis` and `advice`.
+A stream or an analysis is recorded when it opens, because that is when
+disclosure begins. The advisor reads the record at each end of every partition
+for its timestamp and returns nothing else of it; the read is recorded all the
+same. Offsets and counts come from what was returned, not from what was
 requested. Metadata (listing topics, describing groups) is not audited.
 
 ## Writes

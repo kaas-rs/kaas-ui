@@ -17,11 +17,12 @@
 // sketch estimates, and every rendering of them here carries the ≈ and a note
 // saying so. A p99 read as exact gets used to justify a partitioning decision.
 //
-// The finished result is more than one page. A rail on the right of
-// `AnalysisResult` navigates between sub-pages — the fold's own numbers, and
-// the sizing advisor derived from them — and which one is open lives in the
-// URL beside the tab. The list is `./views.ts`; adding to it touches neither
-// this file nor the rail.
+// The tab is two pages. A rail on the right navigates between them — the
+// scan and what it folded, and the advisor — and which one is open lives in
+// the URL beside the tab. The rail is there from the first paint: the advisor
+// measures for itself and needs no scan, so neither page waits on the other.
+// A scan in flight keeps running while the advisor is open, because the hook
+// that owns it lives here and not in the page being switched away from.
 
 import type {
   AnalysisProgress,
@@ -34,6 +35,8 @@ import { Button } from "@/components/ui/button"
 import { Card, CardContent } from "@/components/ui/card"
 import { ErrorChips } from "@/components/domain"
 
+import { Advisor } from "./advisor"
+import { AnalysisRail } from "./analysis-rail"
 import { AnalysisResult } from "./analysis-result"
 import { RunningCard } from "./running-card"
 import { StartCard } from "./start-card"
@@ -58,11 +61,8 @@ export function TopicStatistics({
   topic: string
   info: TopicDetail
   /**
-   * The topic page's URL state, passed whole rather than field by field.
-   *
-   * The same shape the message browser takes, and for the same reason: this
-   * panel owns a sub-page *and* a sizing profile, and a third would otherwise
-   * be a third pair of props through two components.
+   * The topic page's URL state, passed whole rather than field by field —
+   * the same shape the message browser takes.
    */
   search: TopicSearch
   onSearch(next: Partial<TopicSearch>): void
@@ -79,47 +79,63 @@ export function TopicStatistics({
   } = useTopicAnalysis({ envId, clusterId, topic, info })
 
   return (
-    <div className="space-y-6">
-      {phase.kind === "idle" ? (
-        <StartCard
-          info={info}
-          envId={envId}
-          clusterId={clusterId}
-          topic={topic}
-          recordCap={recordCap}
-          minuteCap={minuteCap}
-          onRecordCap={setRecordCap}
-          onMinuteCap={setMinuteCap}
-          onStart={start}
-        />
-      ) : null}
-      {phase.kind === "running" ? (
-        <RunningCard
-          progress={phase.progress}
-          onStop={() => {
-            stop()
-            setPhase({ kind: "idle" })
-          }}
-        />
-      ) : null}
-      {phase.kind === "failed" ? (
-        <Card>
-          <CardContent className="space-y-3">
-            <ErrorChips errors={[phase.error]} />
-            <Button size="sm" variant="outline" onClick={start}>
-              try again
-            </Button>
-          </CardContent>
-        </Card>
-      ) : null}
-      {phase.kind === "done" ? (
-        <AnalysisResult
-          result={phase.result}
-          onRerun={start}
-          search={search}
-          onSearch={onSearch}
-        />
-      ) : null}
+    // The rail first in the DOM and on the right from `sm` up:
+    // `flex-row-reverse` gets the placement without costing a screen reader —
+    // or a phone, where it lands above the content it steers.
+    <div className="flex flex-col gap-6 sm:flex-row-reverse sm:items-start">
+      <AnalysisRail
+        active={search.view}
+        onSelect={(next) => onSearch({ view: next })}
+      />
+      <div className="min-w-0 flex-1">
+        {search.view === "advisor" ? (
+          <Advisor
+            envId={envId}
+            clusterId={clusterId}
+            topic={topic}
+            analysis={phase.kind === "done" ? phase.result : null}
+            onOpenStatistics={() => onSearch({ view: "statistics" })}
+          />
+        ) : (
+          <div className="space-y-6">
+            {phase.kind === "idle" ? (
+              <StartCard
+                info={info}
+                envId={envId}
+                clusterId={clusterId}
+                topic={topic}
+                recordCap={recordCap}
+                minuteCap={minuteCap}
+                onRecordCap={setRecordCap}
+                onMinuteCap={setMinuteCap}
+                onStart={start}
+              />
+            ) : null}
+            {phase.kind === "running" ? (
+              <RunningCard
+                progress={phase.progress}
+                onStop={() => {
+                  stop()
+                  setPhase({ kind: "idle" })
+                }}
+              />
+            ) : null}
+            {phase.kind === "failed" ? (
+              <Card>
+                <CardContent className="space-y-3">
+                  <ErrorChips errors={[phase.error]} />
+                  <Button size="sm" variant="outline" onClick={start}>
+                    try again
+                  </Button>
+                </CardContent>
+              </Card>
+            ) : null}
+            {phase.kind === "done" ? (
+              <AnalysisResult result={phase.result} onRerun={start} />
+            ) : null}
+          </div>
+        )}
+      </div>
     </div>
   )
 }

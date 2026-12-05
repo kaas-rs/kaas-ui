@@ -54,6 +54,10 @@ pub enum Kind {
     /// disclosure begins; the aggregate that leaves discloses no payloads,
     /// but the scan reads all of them.
     Analysis,
+    /// The advisor read the record at each end of every partition for its
+    /// timestamp. Nothing of those records leaves but the timestamp; the read
+    /// is recorded because it happened.
+    Advice,
 }
 
 /// One disclosure.

@@ -11,7 +11,6 @@
 //
 // Rendered from `ANALYSIS_VIEW_ENTRIES`, so a new sub-page needs nothing here.
 
-import type { TopicAnalysis } from "@/api/types"
 import { cn } from "@/lib/utils"
 
 import {
@@ -21,11 +20,9 @@ import {
 } from "./views"
 
 export function AnalysisRail({
-  result,
   active,
   onSelect,
 }: {
-  result: TopicAnalysis
   active: AnalysisView
   onSelect(view: AnalysisView): void
 }) {
@@ -39,7 +36,6 @@ export function AnalysisRail({
           key={entry.id}
           entry={entry}
           active={entry.id === active}
-          available={entry.available(result)}
           onSelect={onSelect}
         />
       ))}
@@ -50,12 +46,10 @@ export function AnalysisRail({
 function RailItem({
   entry,
   active,
-  available,
   onSelect,
 }: {
   entry: AnalysisViewEntry
   active: boolean
-  available: boolean
   onSelect(view: AnalysisView): void
 }) {
   return (
@@ -63,7 +57,6 @@ function RailItem({
       type="button"
       // `page` rather than `true`: these are destinations, and the URL says so.
       aria-current={active ? "page" : undefined}
-      disabled={!available}
       onClick={() => onSelect(entry.id)}
       className={cn(
         "focus-visible:ring-rust flex w-40 shrink-0 flex-col items-start gap-0.5 rounded-md border px-3 py-2 text-left transition-colors focus-visible:ring-2 focus-visible:outline-none sm:w-full sm:shrink",
@@ -71,14 +64,12 @@ function RailItem({
         // item, which is what the design system sanctions it for.
         active
           ? "border-rust bg-surface-raised text-ink"
-          : "text-ink-muted border-transparent",
-        available && !active && "hover:border-line hover:bg-surface-raised",
-        !available && "cursor-not-allowed opacity-60"
+          : "text-ink-muted hover:border-line hover:bg-surface-raised border-transparent"
       )}
     >
       <span className="text-[13px] font-medium">{entry.label}</span>
       <span className="text-ink-faint text-[11px] leading-snug">
-        {available ? entry.hint : entry.unavailable}
+        {entry.hint}
       </span>
     </button>
   )

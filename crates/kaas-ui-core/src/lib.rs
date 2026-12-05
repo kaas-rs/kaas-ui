@@ -21,6 +21,7 @@
 )]
 
 pub mod admin;
+pub mod advisor;
 pub mod analysis;
 pub mod capabilities;
 pub mod config;
@@ -31,7 +32,6 @@ pub mod error;
 pub mod federated;
 pub mod health;
 pub mod registry;
-pub mod sizing;
 pub mod tls;
 
 pub use config::{ClusterEntry, Config};
