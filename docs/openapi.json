@@ -6,7 +6,7 @@
     "license": {
       "name": "Apache-2.0"
     },
-    "version": "0.18.3"
+    "version": "0.19.0"
   },
   "paths": {
     "/api/environments": {
@@ -6347,7 +6347,8 @@
           "target",
           "title",
           "detail",
-          "evidence"
+          "evidence",
+          "fromAnalysis"
         ],
         "properties": {
           "category": {
@@ -6379,6 +6380,10 @@
               "$ref": "#/components/schemas/Evidence"
             },
             "description": "The numbers behind the title."
+          },
+          "fromAnalysis": {
+            "type": "boolean",
+            "description": "Whether a finished analysis went into this.\n\nThe analysis lives in a browser, so the advice route cannot see it and\nthe analysis route can. A client holding both answers shows this one\nin place of the same check's scan-less outcome — a rule over this flag\nand the check name, so it never has to read a finding to merge two."
           },
           "partitions": {
             "type": "array",
@@ -7678,7 +7683,8 @@
           "check",
           "category",
           "label",
-          "note"
+          "note",
+          "fromAnalysis"
         ],
         "properties": {
           "category": {
@@ -7688,6 +7694,10 @@
           "check": {
             "$ref": "#/components/schemas/Check",
             "description": "Which check."
+          },
+          "fromAnalysis": {
+            "type": "boolean",
+            "description": "Whether a finished analysis went into this. See [`Finding`]."
           },
           "label": {
             "type": "string",
@@ -9364,6 +9374,14 @@
             ],
             "format": "int64",
             "description": "`retention.ms`, when it is a limit. `None` is no time limit."
+          },
+          "replicatedBytes": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int64",
+            "description": "The same limit as the topic's size is counted: per partition, times\nthe partitions, times the replicas.\n\nWhat [`TopicSummary::replicated_bytes`] is retained down to, so the\ntwo can sit side by side as \"this much of that much\". Comparing a\ntopic's whole size with the per-partition figure would show a\nsixteen-partition topic as sixteen times over a limit it is inside.\n`None` where there is no size limit, or the policy does not delete."
           }
         }
       },
