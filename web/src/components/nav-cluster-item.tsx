@@ -18,6 +18,7 @@ import {
   SidebarMenuSubButton,
   SidebarMenuSubItem,
 } from "@/components/ui/sidebar"
+import { NAV_DOWN } from "@/components/nav-down"
 import { cn } from "@/lib/utils"
 
 /**
@@ -160,7 +161,7 @@ export function NavClusterItem({
           pathname === `/environments/${card.environment}/clusters/${card.id}`
         }
         tooltip={`${card.id} — ${card.status}`}
-        className={cn(unreachable && "text-sidebar-foreground/55")}
+        className={cn(unreachable && NAV_DOWN)}
         render={
           <Link
             to="/environments/$envId/clusters/$clusterId"

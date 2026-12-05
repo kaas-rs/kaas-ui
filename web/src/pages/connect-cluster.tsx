@@ -26,6 +26,7 @@ import {
   RegistryStatusBadge,
   Spinner,
   Stat,
+  Unavailable,
 } from "@/components/domain"
 import { PageTitle } from "@/components/page-title"
 import { Card, CardContent } from "@/components/ui/card"
@@ -90,6 +91,25 @@ export function ConnectClusterPage({
   const data = detail.data
   if (!data) return null
   const { card } = data
+
+  // Not answering is one fact, and it gets the page a Kafka cluster that is
+  // not answering gets. Everything below asks the workers something — the
+  // counts, the connectors, the plugins — so drawing it would be the header in
+  // dashes and each tab failing on its own, with the reason in the smallest
+  // type on the page.
+  if (card.status === "unreachable" || card.status === "misconfigured") {
+    return (
+      <Unavailable name={card.name} error={card.error ?? card.status}>
+        {card.status === "misconfigured"
+          ? // It answered, so waiting will not help: the fault is a line in
+            // the configuration, and saying "retrying" would send the reader
+            // away to wait for something that is theirs to fix.
+            "Something answered at that url, and not as a Connect REST API kaas-ui can use: check the url and the credentials in the configuration."
+          : "kaas-ui asks the workers again while this page is open; it will fill in when they answer."}{" "}
+        Nothing else in the fleet is affected.
+      </Unavailable>
+    )
+  }
 
   return (
     <>

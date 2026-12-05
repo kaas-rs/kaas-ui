@@ -19,8 +19,10 @@
 //     fleet page is where all of them are at once.
 //
 // Everything in the environment is listed, not only what can be navigated to —
-// see `NavResourceItem`. A cluster that is down joins them: same weight, and
-// no fold, because everything inside it leads to the same "not connected".
+// see `NavResourceItem`. Anything kaas-ui dials that is not answering joins
+// them at the same weight — a cluster, a Connect cluster, a registry alike;
+// `NAV_DOWN` is the one rule — and a cluster loses its fold as well, because
+// everything inside it leads to the same "not connected".
 
 import { useRouterState } from "@tanstack/react-router"
 import { useEffect } from "react"

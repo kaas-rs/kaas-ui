@@ -203,6 +203,17 @@ pair is the diagnosis:
   kaas-ui speaks  v0 – v1
 ```
 
+**`Unavailable`** — the page for something kaas-ui dials that is not answering:
+what is down, what the far end said, and whether it comes back by itself. One
+card for a Kafka cluster and a Connect cluster alike, and the nav has the
+matching rule in `NAV_DOWN`: **a row whose target is not answering is dimmed,
+whatever kind it is**, and stays a link to this card. Both exist because each
+kind used to decide for itself — a down cluster went dim and opened onto an
+explanation while a Connect cluster that was just as down kept its full weight
+and opened onto its ordinary page in dashes. A Connect row asks the workers
+itself, because unlike a cluster nothing probes one in the background and
+`unprobed` renders as healthy.
+
 **`UnknownCodeChip`** — `ErrorCode::Unknown(30000)` rendered as the number in
 mono on `--color-warn-soft`, with the number selectable. The number is the only
 searchable thing when the broker is newer than the codec.

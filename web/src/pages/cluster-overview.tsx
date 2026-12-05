@@ -7,6 +7,7 @@ import {
   SnapshotAge,
   Spinner,
   StatusBadge,
+  Unavailable,
 } from "@/components/domain"
 import { Card, CardContent } from "@/components/ui/card"
 import { PageTitle } from "@/components/page-title"
@@ -25,16 +26,10 @@ export function ClusterOverviewPage({
   if (cluster.isLoading) return <Spinner label={`connecting to ${clusterId}`} />
   if (cluster.error) {
     return (
-      <Card className="p-5">
-        <p className="mb-1 font-medium text-danger">
-          {clusterId} is not available
-        </p>
-        <p className="text-[13px] text-ink-muted">{String(cluster.error)}</p>
-        <p className="mt-3 text-[13px] text-ink-muted">
-          kaas-ui keeps retrying in the background; this page will fill in when
-          the cluster answers. Nothing else in the fleet is affected.
-        </p>
-      </Card>
+      <Unavailable name={clusterId} error={String(cluster.error)}>
+        kaas-ui keeps retrying in the background; this page will fill in when
+        the cluster answers. Nothing else in the fleet is affected.
+      </Unavailable>
     )
   }
 

@@ -2,7 +2,9 @@ import { Link, useRouterState } from "@tanstack/react-router"
 
 import type { EnvironmentRegistry } from "@/api/types"
 import { RESOURCE_KINDS } from "@/components/domain"
+import { NAV_DOWN } from "@/components/nav-down"
 import { SidebarMenuButton, SidebarMenuItem } from "@/components/ui/sidebar"
+import { cn } from "@/lib/utils"
 
 /**
  * The environment's schema registry: one row, and it goes somewhere.
@@ -39,7 +41,12 @@ export function NavRegistryItem({
         isActive={pathname.startsWith(
           `/environments/${envId}/schema-registries/${registry.id}`
         )}
-        tooltip={`${registry.name} — ${registry.url}`}
+        tooltip={
+          broken
+            ? `${registry.name} — ${registry.status}`
+            : `${registry.name} — ${registry.url}`
+        }
+        className={cn(broken && NAV_DOWN)}
         render={
           <Link
             to="/environments/$envId/schema-registries/$registryId"
@@ -50,10 +57,12 @@ export function NavRegistryItem({
         <Icon aria-hidden />
         <span className="truncate">{registry.name}</span>
         {/* A registry that is down still lists what it last knew, so the row
-              stays a link and says so quietly rather than disappearing. */}
+              stays a link and says so quietly rather than disappearing: dim,
+              like every other row whose target is not answering, and marked.
+              `text-warn` because this band is dark in both modes. */}
         {broken ? (
           <span
-            className="text-warn-ink ml-auto text-[10px]"
+            className="text-warn ml-auto text-[10px]"
             title={registry.error ?? registry.status}
           >
             {registry.status === "misconfigured" ? "!" : "?"}
